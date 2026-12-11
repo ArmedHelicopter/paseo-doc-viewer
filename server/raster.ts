@@ -19,6 +19,7 @@ export interface EncodedImage {
 
 export interface Fit {
   maxWidth: number;
+  maxHeight?: number;
   maxBytes: number;
   maxEdge?: number;
   jpeg?: boolean;
@@ -59,12 +60,12 @@ export function spend(budget: DecodeBudget, pixels: number): boolean {
   return true;
 }
 
-function edgeScale(width: number, height: number, maxWidth: number, maxEdge = MAX_RENDER_EDGE_PX): number {
-  return Math.min(maxWidth / width, maxEdge / Math.max(width, height));
+function edgeScale(width: number, height: number, maxWidth: number, maxEdge = MAX_RENDER_EDGE_PX, maxHeight = Number.POSITIVE_INFINITY): number {
+  return Math.min(maxWidth / width, maxHeight / height, maxEdge / Math.max(width, height));
 }
 
-export function targetScale(width: number, height: number, fit: Pick<Fit, "maxWidth" | "maxEdge">): number {
-  return Math.min(1, edgeScale(width, height, fit.maxWidth, fit.maxEdge));
+export function targetScale(width: number, height: number, fit: Pick<Fit, "maxWidth" | "maxHeight" | "maxEdge">): number {
+  return Math.min(1, edgeScale(width, height, fit.maxWidth, fit.maxEdge, fit.maxHeight));
 }
 
 export function decodePngBytes(bytes: Uint8Array): Rgba {
@@ -211,7 +212,7 @@ export async function fitRendered(
   render: (width: number, height: number) => Promise<Rgba>,
   fit: Fit,
 ): Promise<EncodedImage> {
-  let scale = edgeScale(size.width, size.height, fit.maxWidth, fit.maxEdge);
+  let scale = edgeScale(size.width, size.height, fit.maxWidth, fit.maxEdge, fit.maxHeight);
   for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt++) {
     const width = Math.max(1, Math.floor(size.width * scale));
     const height = Math.max(1, Math.floor(size.height * scale));

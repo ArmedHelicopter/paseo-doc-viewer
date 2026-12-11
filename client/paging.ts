@@ -156,9 +156,11 @@ export function zoomGroupWidth({ button, label, gap }: { button: number; label: 
 export function fitSize(
   containerWidth: number,
   image: { width: number; height: number },
+  containerHeight = Number.POSITIVE_INFINITY,
 ): { width: number; height: number } {
-  if (!(containerWidth > 0) || image.width <= 0) return { width: 0, height: 0 };
-  return { width: containerWidth, height: Math.round((containerWidth * image.height) / image.width) };
+  if (!(containerWidth > 0) || image.width <= 0 || image.height <= 0) return { width: 0, height: 0 };
+  const width = Math.min(containerWidth, (containerHeight * image.width) / image.height);
+  return { width: Math.round(width), height: Math.round((width * image.height) / image.width) };
 }
 
 const MIN_SHEET_COLUMNS = 8;

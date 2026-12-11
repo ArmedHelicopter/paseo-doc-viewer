@@ -5,6 +5,7 @@ import { IssuesPanel } from "./issues-panel";
 import { HeaderChooser, RecordCard } from "./record-view";
 import { recordHeaders } from "./records";
 import type { ViewerPosition } from "../shared/viewer-state";
+import type { ZoomState } from "../shared/zoom";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { FlatList } from "@getpaseo/plugin/client/react-native";
@@ -20,6 +21,7 @@ type Sheet = Extract<DocOpenOutput, { sheets: unknown }>["sheets"][number];
 
 export interface SheetViewerProps {
   navigation?: SearchNavigation | null;
+  zoom: ZoomState;
   initialPosition?: ViewerPosition | null;
   onPositionChange?: (position: ViewerPosition) => void;
   workspaceId: string;
@@ -35,10 +37,12 @@ const CELL_WIDTH = 140;
 const ROW_HEIGHT = 32;
 const ROW_NUMBER_WIDTH = 56;
 
-export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, styles, initialPosition, onPositionChange, navigation }: SheetViewerProps) {
+export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, styles, initialPosition, onPositionChange, navigation, zoom }: SheetViewerProps) {
   const fetchRows = useRpc(docRowsRpc);
   const viewport = useWindowDimensions();
-  const layout = sheetWindow(viewport, { width: CELL_WIDTH, height: ROW_HEIGHT });
+  const scale = zoom.mode === "manual" ? zoom.scale : 1;
+  const cell = { width: Math.round(CELL_WIDTH * scale), height: Math.round(ROW_HEIGHT * scale) };
+  const layout = sheetWindow(viewport, cell);
   const [stored, dispatch] = useReducer(gridReducer, INITIAL_GRID, () => {
     if (initialPosition?.type !== "grid") return INITIAL_GRID;
     return { ...INITIAL_GRID, sheet: initialPosition.sheet, rowOffset: initialPosition.rowOffset, columnOffset: initialPosition.columnOffset,
@@ -68,8 +72,8 @@ export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, 
   }, [grid, stored]);
   const sheet = sheets[grid.sheet];
   useEffect(() => {
-    if (sheet) onPositionChange?.({ type: "grid", sheet: grid.sheet, rowOffset: grid.rowOffset, columnOffset: grid.columnOffset });
-  }, [grid.sheet, grid.rowOffset, grid.columnOffset, sheet, onPositionChange]);
+    if (sheet) onPositionChange?.({ type: "grid", sheet: grid.sheet, rowOffset: grid.rowOffset, columnOffset: grid.columnOffset, zoomMode: "manual", zoom: { mode: "manual", scale } });
+  }, [grid.sheet, grid.rowOffset, grid.columnOffset, sheet, onPositionChange, zoom]);
   const rows = useQuery({
     queryKey: rowsQueryKey(workspaceId, path, revision, grid, layout.columns),
     queryFn: () =>
@@ -87,7 +91,7 @@ export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, 
     staleTime: Infinity,
   });
 
-  const cells = useMemo(() => gridStyles(theme, styles), [theme, styles]);
+  const cells = useMemo(() => gridStyles(theme, styles, scale), [theme, styles, scale]);
 
   if (!sheet) {
     return (
@@ -269,7 +273,7 @@ export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, 
               data={data.rows}
               contentContainerStyle={{ paddingBottom: styles.bottomInset }}
               keyExtractor={(_, row) => String(data.rowOffset + row)}
-              getItemLayout={(_, row) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * row, index: row })}
+              getItemLayout={(_, row) => ({ length: cell.height, offset: cell.height * row, index: row })}
               initialNumToRender={layout.rowsPerScreen}
               maxToRenderPerBatch={layout.rowsPerScreen}
               windowSize={layout.windowSize}
@@ -293,21 +297,23 @@ export function SheetViewer({ workspaceId, path, revision, kind, sheets, theme, 
   );
 }
 
-function gridStyles(theme: PluginTheme, styles: Styles) {
+function gridStyles(theme: PluginTheme, styles: Styles, scale: number) {
+  const width = Math.round(CELL_WIDTH * scale);
+  const height = Math.round(ROW_HEIGHT * scale);
   const cell: TextStyle = {
-    width: CELL_WIDTH,
-    height: ROW_HEIGHT,
-    lineHeight: ROW_HEIGHT - 1,
+    width,
+    height,
+    lineHeight: height - 1,
     paddingHorizontal: 8,
     textAlignVertical: "center",
     borderColor: theme.colors.border,
     borderRightWidth: 1,
     borderBottomWidth: 1,
   };
-  const header: TextStyle = { ...styles.label, lineHeight: ROW_HEIGHT - 1 };
-  const rowNumber: TextStyle = { ...header, width: ROW_NUMBER_WIDTH, backgroundColor: theme.colors.surface1 };
-  const value: TextStyle = { ...styles.text, lineHeight: ROW_HEIGHT - 1 };
-  const selected: TextStyle = { borderWidth: 2, borderColor: theme.colors.accent, paddingHorizontal: 7, lineHeight: ROW_HEIGHT - 4 };
+  const header: TextStyle = { ...styles.label, fontSize: styles.label.fontSize * scale, lineHeight: height - 1 };
+  const rowNumber: TextStyle = { ...header, width: Math.round(ROW_NUMBER_WIDTH * scale), backgroundColor: theme.colors.surface1 };
+  const value: TextStyle = { ...styles.text, fontSize: styles.text.fontSize * scale, lineHeight: height - 1 };
+  const selected: TextStyle = { borderWidth: 2, borderColor: theme.colors.accent, paddingHorizontal: 7, lineHeight: height - 4 };
   return { cell, header, rowNumber, value, selected };
 }
 

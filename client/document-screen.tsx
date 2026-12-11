@@ -27,6 +27,9 @@ import { parseSiblings, type SiblingPosition, siblingPosition } from "./siblings
 import { emptyNotePage, reviewDrafts, reviewScope, reviewUnit, useReviewDraft } from "./review-draft";
 import { NoteComposer, reviewScreen } from "./review-note";
 import { OpenChooser } from "./open-chooser";
+import { layoutClass, zoomFor, type ViewerPosition } from "../shared/viewer-state";
+import { DOCX_ZOOM_STEPS, PAGE_ZOOM_STEPS, SHEET_ZOOM_STEPS, manualZoom, stepZoom, type ZoomMode, type ZoomState } from "../shared/zoom";
+import { ZoomControls } from "./zoom-controls";
 
 // The Documents panel embeds this screen and passes its own opener, so stepping stays in the panel.
 // `phone` is the host's layout; the panel passes a compact layout for its narrow widths too.
@@ -123,7 +126,15 @@ function ViewerContent({
   searchMatches,
   pageMap,
   onActivePage,
+  zoom,
+  onZoomChange,
+  onDisplayScale,
+  remembered,
 }: {
+  zoom: ZoomState;
+  onZoomChange(zoom: ZoomState): void;
+  onDisplayScale?(scale: number): void;
+  remembered: { initialPosition: ReturnType<typeof useViewerPosition>["initial"]; onPositionChange(position: ViewerPosition): void };
   navigation?: SearchNavigation | null;
   searchMatches?: SearchMatch[];
   pageMap?: { compact: boolean; onClose(): void } | null;
@@ -136,34 +147,53 @@ function ViewerContent({
   theme: PluginScreenProps["theme"];
   styles: Styles;
 }) {
-  const position = useViewerPosition(workspaceId, path);
-  const remembers = ["pdf", "pptx", "image-raster", "image-decoded", "xlsx", "csv", "jsonl", "parquet"].includes(document.kind);
-  if (remembers && !position.ready) return <LoadingState theme={theme} styles={styles} />;
-  const common = { workspaceId, path, revision: document.revision, theme, styles, navigation };
-  const remembered = { initialPosition: position.initial, onPositionChange: position.save };
+  const common = { workspaceId, path, revision: document.revision, theme, styles, navigation, zoom, onDisplayScale };
   const key = `${workspaceId}\0${path}`;
   switch (document.kind) {
     case "pdf":
-      return <PageViewer key={key} {...common} {...remembered} kind="pdf" count={document.pageCount} password={password} searchMatches={searchMatches} pageMap={pageMap} onActivePage={onActivePage} />;
+      return <PageViewer key={key} {...common} {...remembered} zoom={zoom} onZoomChange={onZoomChange} kind="pdf" count={document.pageCount} password={password} searchMatches={searchMatches} pageMap={pageMap} onActivePage={onActivePage} />;
     case "pptx":
-      return <PageViewer key={key} {...common} {...remembered} kind="pptx" count={document.slideCount} onActivePage={onActivePage} />;
+      return <PageViewer key={key} {...common} {...remembered} zoom={zoom} onZoomChange={onZoomChange} kind="pptx" count={document.slideCount} onActivePage={onActivePage} />;
     case "image-raster":
     case "image-decoded":
-      return <PageViewer key={key} {...common} {...remembered} kind="image" count={1} animation={document.animation} />;
+      return <PageViewer key={key} {...common} {...remembered} zoom={zoom} onZoomChange={onZoomChange} kind="image" count={1} animation={document.animation} natural={{ width: document.width, height: document.height }} />;
     case "docx":
-      return <BlocksViewer key={key} {...common} />;
+      return <BlocksViewer key={key} {...common} {...remembered} zoom={zoom} />;
     case "xlsx":
     case "csv":
     case "jsonl":
     case "parquet":
-      return <SheetViewer key={key} {...common} {...remembered} kind={document.kind} sheets={document.sheets} />;
+      return <SheetViewer key={key} {...common} {...remembered} zoom={zoom} kind={document.kind} sheets={document.sheets} />;
     case "video":
     case "audio":
       return <MediaViewer key={key} {...common} kind={document.kind} mimeType={document.mimeType} size={document.size} />;
   }
 }
 
-function DocumentBody({ reviewScope: scope, stepper, ...props }: Parameters<typeof ViewerContent>[0] & { reviewScope: string; stepper: ReactNode }) {
+function DocumentBody({ reviewScope: scope, stepper, ...props }: Omit<Parameters<typeof ViewerContent>[0], "zoom" | "onZoomChange" | "remembered"> & { reviewScope: string; stepper: ReactNode }) {
+  const saved = useViewerPosition(props.workspaceId, props.path);
+  const remembered = { initialPosition: saved.initial, onPositionChange: saved.save };
+  const defaultMode: ZoomMode = props.document.kind === "image-raster" || props.document.kind === "image-decoded" ? "fit-page" : props.document.kind === "xlsx" || props.document.kind === "csv" || props.document.kind === "jsonl" || props.document.kind === "parquet" ? "manual" : "fit-width";
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!saved.ready || restored.current) return;
+    restored.current = true;
+    const initial = saved.initial;
+    if (initial?.type === "grid") setZoom(initial.zoom);
+    else if (initial?.type === "page") setZoom(zoomFor(initial, layoutClass(props.compact)));
+  }, [saved.ready, saved.initial, props.compact]);
+  const [displayScale, setDisplayScale] = useState(1);
+  const [zoom, setZoom] = useState<ZoomState>(() => {
+    const initial = saved.initial;
+    if (initial?.type === "grid") return initial.zoom;
+    if (initial?.type === "page") return zoomFor(initial, layoutClass(props.compact));
+    return { mode: defaultMode, scale: 1 };
+  });
+  const zoomable = !["video", "audio"].includes(props.document.kind);
+  const zoomModes: readonly ZoomMode[] = props.document.kind === "pdf" || props.document.kind === "image-raster" || props.document.kind === "image-decoded"
+    ? ["fit-width", "fit-page", "fit-height", "manual"]
+    : props.document.kind === "pptx" || props.document.kind === "docx" ? ["fit-width", "manual"] : ["manual"];
+  const zoomSteps = props.document.kind === "docx" ? DOCX_ZOOM_STEPS : props.document.kind === "xlsx" || props.document.kind === "csv" || props.document.kind === "jsonl" || props.document.kind === "parquet" ? SHEET_ZOOM_STEPS : PAGE_ZOOM_STEPS;
   const unit = props.document.kind === "pptx" ? "slide" : "page";
   const noteCount = props.document.kind === "pptx" ? props.document.slideCount : props.document.kind === "pdf" ? props.document.pageCount : 0;
   const [finding, setFinding] = useState(false);
@@ -195,11 +225,11 @@ function DocumentBody({ reviewScope: scope, stepper, ...props }: Parameters<type
   // The page map remains PDF-only; review notes also support slides.
   const paged = props.document.kind === "pdf" && props.document.pageCount > 0;
   const pageMap = useMemo(() => (mapOpen ? { compact: props.compact, onClose: () => setMapOpen(false) } : null), [mapOpen, props.compact]);
-  // Narrow readers keep one row: the stepper, Find and status, with the other tools behind More.
-  // A phone without a stepper fits them all, so it keeps them on the row.
-  const overflow = props.compact && (stepper !== null || !props.styles.touch);
+  // Narrow readers keep the stepper, Find and status on one row; zoom and the other tools go behind More.
+  const overflow = props.compact && (stepper !== null || !props.styles.touch || zoomable);
   const labels = !props.compact || moreOpen;
   const tools = <>
+    {zoomable ? <ZoomControls zoom={zoom} modes={zoomModes} steps={zoomSteps} defaultMode={defaultMode} theme={props.theme} styles={props.styles} labeled={labels} onChange={setZoom} displayScale={displayScale} /> : null}
     {paged ? <ToolbarButton theme={props.theme} styles={props.styles} icon="LayoutGrid" label={labels ? "Pages" : undefined} accessibilityLabel="Page map"
       variant="toggle" selected={mapOpen} onPress={() => setMapOpen(!mapOpen)} /> : null}
     {noteCount > 0 ? <ToolbarButton theme={props.theme} styles={props.styles} icon="MessageSquarePlus" label={labels ? "Add note" : undefined}
@@ -210,7 +240,11 @@ function DocumentBody({ reviewScope: scope, stepper, ...props }: Parameters<type
     {marks.ready ? <MarkReviewed marks={marks} status={review} revision={props.document.revision} labeled={labels} theme={props.theme} styles={props.styles} /> : null}
     <DownloadOriginal workspaceId={props.workspaceId} path={props.path} theme={props.theme} styles={props.styles} labeled={labels} />
   </>;
-  return <FindScope enabled={searchable} onFind={() => { if (searchable) setFinding(true); }}>
+  return <FindScope enabled={searchable} onFind={() => { if (searchable) setFinding(true); }}
+    onZoomIn={() => { if (zoomable) setZoom((current) => stepZoom(current, 1, zoomSteps)); }}
+    onZoomOut={() => { if (zoomable) setZoom((current) => stepZoom(current, -1, zoomSteps)); }}
+    onZoomReset={() => { if (zoomable) setZoom({ mode: defaultMode, scale: 1 }); }}
+    onZoomWheel={(factor) => { if (zoomable && zoom.mode === "manual") setZoom((current) => manualZoom(current.scale * factor, zoomSteps)); }}>
     <View style={props.styles.screen}>
     <View style={[props.styles.toolbar, { flexWrap: "wrap", rowGap: 4 }]}>
       {props.compact && !overflow ? null : stepper}
@@ -223,6 +257,7 @@ function DocumentBody({ reviewScope: scope, stepper, ...props }: Parameters<type
         onPress={() => setMoreOpen(!moreOpen)} /> : <View style={[props.styles.toolbarGroup, { marginLeft: "auto", flexShrink: 1, minWidth: 0, flexWrap: "wrap", justifyContent: "flex-end", rowGap: 4 }]}>{tools}</View>}
     </View>
     {overflow && moreOpen ? <View style={[props.styles.toolbar, { flexWrap: "wrap", rowGap: 4 }]} accessibilityLabel="More actions">{tools}</View> : null}
+    {!searchable ? <Text style={[props.styles.muted, { paddingHorizontal: props.styles.gutter, paddingVertical: 4 }]}>This type does not support content search.</Text> : null}
     {props.compact && !overflow && stepper ? <View style={props.styles.toolbar}>{stepper}</View> : null}
     {notePage !== null ? <NoteComposer key={notePage} scope={scope} workspaceId={props.workspaceId} path={props.path} revision={props.document.revision}
       page={notePage} unit={unit} password={props.password} draft={draft} theme={props.theme} styles={props.styles} onClose={() => setNotePage(null)} /> : null}
@@ -230,7 +265,8 @@ function DocumentBody({ reviewScope: scope, stepper, ...props }: Parameters<type
       revision={props.document.revision} pageLabel={props.document.kind === "pptx" ? "Slide" : "Page"} theme={props.theme} styles={props.styles} onNavigate={setNavigation}
       onMatches={setSearchMatches}
       onClose={() => { setFinding(false); setNavigation(null); setSearchMatches([]); }} /> : null}
-    <ViewerContent {...props} navigation={navigation} searchMatches={searchMatches} pageMap={pageMap} onActivePage={noteCount > 0 ? setActivePage : undefined} />
+    {!zoomable ? <Text style={[props.styles.muted, { paddingHorizontal: props.styles.gutter, paddingVertical: 4 }]}>This type does not support zoom.</Text> : null}
+    {!saved.ready ? <LoadingState theme={props.theme} styles={props.styles} /> : <ViewerContent {...props} zoom={zoom} onZoomChange={setZoom} onDisplayScale={setDisplayScale} remembered={remembered} navigation={navigation} searchMatches={searchMatches} pageMap={pageMap} onActivePage={noteCount > 0 ? setActivePage : undefined} />}
   </View></FindScope>;
 }
 

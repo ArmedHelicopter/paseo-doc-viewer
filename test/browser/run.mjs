@@ -86,7 +86,7 @@ const watchdog = setTimeout(async () => {
 try {
   const output = await Promise.race([once(server.stdout, "data"), once(server, "exit").then(() => { throw new Error("Harness exited before listening"); })]);
   const { port, root } = JSON.parse(output[0].toString());
-  const launch = { headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--single-process", "--disable-gpu", "--disable-software-rasterizer"] };
+  const launch = { headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE_PATH, args: ["--no-sandbox", "--disable-dev-shm-usage", "--no-zygote", "--disable-gpu", "--disable-software-rasterizer"] };
   browser = await chromium.launch(launch);
   page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, acceptDownloads: true });
   const failures = [];
@@ -132,9 +132,26 @@ try {
   // Wide desktop readers use Paseo's default 32 px controls.
   expect((await page.getByRole("button", { name: "Next page", exact: true }).boundingBox()).height).toBe(32);
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await expect(page.getByText("1.5x", { exact: true })).toBeVisible();
+  await expect(page.getByText("150%", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Zoom mode: Manual", exact: true }).click();
+  await page.getByRole("button", { name: "Fit page zoom", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Zoom mode: Fit page", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+0");
+  await expect(page.getByRole("button", { name: "Zoom mode: Fit width", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+-");
+  await expect(page.getByRole("button", { name: "Zoom mode: Manual", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+0");
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(page.getByText("150%", { exact: true })).toBeVisible();
   // A click on the content must leave PageDown scrolling it, not a focus wrapper.
   const pageImage = page.getByRole("img").first();
+  await pageImage.hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -120);
+  await page.keyboard.up("Control");
+  await expect(page.getByText("150%", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+0");
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
   await pageImage.click();
   const scroller = async () => pageImage.evaluate((element) => {
     for (let node = element.parentElement; node; node = node.parentElement) {
@@ -149,7 +166,7 @@ try {
   await expect.poll(scroller).toBeGreaterThan(before);
   await reopenViewer();
   await expect(pageField(page)).toHaveValue("2");
-  await expect(page.getByText("1.5x", { exact: true })).toBeVisible();
+  await expect(page.getByText("150%", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reset reading position", exact: true }).click();
   await expect(pageField(page)).toHaveValue("1");
   await page.getByRole("button", { name: "Find in document", exact: true }).click();
@@ -701,12 +718,12 @@ try {
   await expect(page.getByRole("button", { name: /^Add note to page / })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Review notes/ })).toHaveCount(0);
   // Phone layout: every PDF toolbar control, including the review ones, fits inside 390 px on one line.
-  // The browser runs single-process, so the same page switches to the phone viewport.
+  // The same page switches to the phone viewport.
   // Zoom is remembered per layout class: the desktop zoom set here must not reach the phone.
   const beforeWideZoom = await rpcCallCount();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await expect(page.getByText("1.5x", { exact: true })).toBeVisible();
-  await rpcAnswered(beforeWideZoom, "viewer-state.write", { path: "statement.pdf", position: { zoom: 1.5 } });
+  await expect(page.getByText("150%", { exact: true })).toBeVisible();
+  await rpcAnswered(beforeWideZoom, "viewer-state.write", { path: "statement.pdf", position: { zoom: { mode: "manual", scale: 1.5 } } });
   const phone = page;
   await phone.setViewportSize({ width: 390, height: 844 });
   // A file the agent wrote since Documents was last opened is new until reviewed. Reloading
@@ -757,9 +774,12 @@ try {
   await phone.goto(`http://127.0.0.1:${port}/?compact`);
   await phone.getByRole("button", { name: "report.pdf", exact: true }).click();
   // Download sits in the tools row: no row of its own above the toolbar.
+  await phone.getByRole("button", { name: "More actions", exact: true }).click();
   const findBox = await phone.getByRole("button", { name: "Find in document", exact: true }).boundingBox();
   const downloadBox = await phone.getByRole("button", { name: "Download original", exact: true }).boundingBox();
-  expect(Math.abs(downloadBox.y - findBox.y)).toBeLessThan(2);
+  // Zoom-aware tools live in More on phones; Download is in that expanded row.
+  expect(downloadBox.y).toBeGreaterThan(findBox.y);
+  expect(downloadBox.y - findBox.y).toBeLessThan(150);
   // Phones show `< [n] / N >`, and Reset is left to Fit and the map.
   await expect(phone.getByRole("button", { name: /^Page \d+$/ })).toHaveCount(0);
   await expect(phone.getByRole("button", { name: "Reset reading position", exact: true })).toHaveCount(0);
@@ -771,12 +791,19 @@ try {
   await phone.getByRole("textbox", { name: "Note text", exact: true }).fill("Fits on a phone");
   await phone.getByRole("button", { name: "Add note", exact: true }).click();
   await expect(phone.getByRole("button", { name: "Review notes (1)", exact: true })).toBeVisible();
-  for (const name of ["Find in document", "Page map", "Add note to page 1", "Review notes (1)", "Mark reviewed", "Download original", "Previous page", "Next page", "Show page text", "Zoom out", "Zoom in"]) {
+  for (const name of ["Find in document", "Previous page", "Next page", "Show page text"]) {
     const box = await phone.getByRole("button", { name, exact: true }).boundingBox();
     expect(box, name).not.toBeNull();
     expect(box.x, name).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width, name).toBeLessThanOrEqual(390);
     // 40 pt controls plus a 4 pt hit slop make 44 pt touch targets on phones.
+    expect(box.height, name).toBeGreaterThanOrEqual(40);
+  }
+  for (const name of ["Page map", "Add note to page 1", "Review notes (1)", "Mark reviewed", "Download original", "Zoom out", "Zoom in", "Reset zoom"]) {
+    const box = await phone.getByRole("button", { name, exact: true }).boundingBox();
+    expect(box, name).not.toBeNull();
+    expect(box.x, name).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, name).toBeLessThanOrEqual(390);
     expect(box.height, name).toBeGreaterThanOrEqual(40);
   }
   const field = await pageField(phone).boundingBox();
@@ -792,17 +819,19 @@ try {
   await expect(phone.getByRole("button", { name: "Download original", exact: true })).toContainText("Download original");
   await phone.goto(`http://127.0.0.1:${port}/?compact`);
   await phone.getByRole("button", { name: "statement.pdf", exact: true }).click();
-  await expect(phone.getByText("Fit", { exact: true })).toBeVisible();
+  await phone.getByRole("button", { name: "More actions", exact: true }).click();
+  await expect(phone.getByRole("button", { name: "Zoom mode: Fit width", exact: true })).toBeVisible();
   const beforePhoneZoom = await rpcCallCount();
   await phone.getByRole("button", { name: "Zoom in", exact: true }).click();
   await phone.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await expect(phone.getByText("2x", { exact: true })).toBeVisible();
-  await rpcAnswered(beforePhoneZoom, "viewer-state.write", { path: "statement.pdf", position: { zoom: 2 } });
+  await expect(phone.getByText("200%", { exact: true })).toBeVisible();
+  await rpcAnswered(beforePhoneZoom, "viewer-state.write", { path: "statement.pdf", position: { zoom: { mode: "manual", scale: 2 } } });
   await phone.setViewportSize({ width: 1100, height: 1000 });
   await phone.goto(`http://127.0.0.1:${port}/`);
-  await expect(phone.getByText("1.5x", { exact: true })).toBeVisible();
+  await expect(phone.getByText("150%", { exact: true })).toBeVisible();
   await phone.goto(`http://127.0.0.1:${port}/?compact`);
-  await expect(phone.getByText("2x", { exact: true })).toBeVisible();
+  await phone.getByRole("button", { name: "More actions", exact: true }).click();
+  await expect(phone.getByText("200%", { exact: true })).toBeVisible();
   // JSON Lines eval results: named columns, full long value with copy, record JSON, invalid lines as issues, find.
   await page.setViewportSize({ width: 1100, height: 1000 });
   await page.goto(`http://127.0.0.1:${port}`);
@@ -1447,6 +1476,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`http://127.0.0.1:${port}/?compact`);
   await page.getByRole("button", { name: "contract.docx", exact: true }).click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
   await expect(page.getByRole("button", { name: "Download original", exact: true })).toBeVisible();
   await expect(page.getByText("How should documents open?", { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 1100, height: 1000 });

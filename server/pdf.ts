@@ -147,7 +147,7 @@ function withPage<T>(file: PdfFile, index: number, signal: AbortSignal | undefin
   }, options);
 }
 
-export function renderPdfPage(file: PdfFile, index: number, fit: Fit, signal?: AbortSignal, options?: { hold?: boolean }): Promise<{ pageCount: number; image: EncodedImage }> {
+export function renderPdfPage(file: PdfFile, index: number, fit: Fit, signal?: AbortSignal, options?: { hold?: boolean }): Promise<{ pageCount: number; naturalWidth: number; naturalHeight: number; image: EncodedImage }> {
   return withPage(file, index, signal, async (key, pageCount) => {
     const size = await pdfium({ op: "size", key, index }, { signal });
     const image = await fitRendered(
@@ -155,7 +155,7 @@ export function renderPdfPage(file: PdfFile, index: number, fit: Fit, signal?: A
       async (width, height) => ({ width, height, data: (await pdfium({ op: "render", key, index, width, height }, { signal })).data }),
       fit,
     );
-    return { pageCount, image };
+    return { pageCount, naturalWidth: size.width, naturalHeight: size.height, image };
   }, options);
 }
 

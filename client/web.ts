@@ -1,4 +1,4 @@
-import { createElement, type ReactNode, type ReactElement } from "react";
+import { createElement, useEffect, type ReactNode, type ReactElement } from "react";
 import { Platform, View } from "react-native";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
@@ -7,7 +7,9 @@ declare const URL: { createObjectURL(blob: object): string; revokeObjectURL(url:
 
 export const canPlayMedia = Platform.OS === "web";
 
-declare const window: { addEventListener(type: "focus", listener: () => void): void; removeEventListener(type: "focus", listener: () => void): void };
+declare const window: { addEventListener(type: "focus", listener: () => void): void; removeEventListener(type: "focus", listener: () => void): void;
+  addEventListener(type: "keydown", listener: (event: { key: string; ctrlKey: boolean; metaKey: boolean; preventDefault(): void; stopPropagation(): void }) => void): void;
+  removeEventListener(type: "keydown", listener: (event: { key: string; ctrlKey: boolean; metaKey: boolean; preventDefault(): void; stopPropagation(): void }) => void): void };
 
 // The host gives panels no focus event; on the web the window has one. Native apps report through AppState.
 export function onWindowFocus(listener: () => void): () => void {
@@ -74,6 +76,7 @@ interface ScopeElement {
   focus(options: { preventScroll: boolean }): void;
 }
 declare const getComputedStyle: (element: ScopeElement) => { overflowX: string; overflowY: string };
+declare const document: { querySelectorAll(selector: string): ArrayLike<ScopeElement & { offsetParent: unknown }> };
 
 const scrolls = (element: ScopeElement) => {
   const style = getComputedStyle(element);
@@ -84,12 +87,37 @@ const scrolls = (element: ScopeElement) => {
 // Keyboard handling is scoped to this viewer, so other tabs retain their shortcuts.
 // A click focuses the scroll area under the pointer, not the wrapper, so the
 // keyboard keeps scrolling the content and the wrapper adds no tab stop.
-export function FindScope({ children, onFind, enabled = true }: { children: ReactNode; onFind(): void; enabled?: boolean }): ReactElement {
+export function FindScope({ children, onFind, enabled = true, onZoomIn, onZoomOut, onZoomReset, onZoomWheel }: {
+  children: ReactNode; onFind(): void; enabled?: boolean;
+  onZoomIn?(): void; onZoomOut?(): void; onZoomReset?(): void; onZoomWheel?(factor: number): void;
+}): ReactElement {
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const listener = (event: { key: string; ctrlKey: boolean; metaKey: boolean; target?: unknown; preventDefault(): void; stopPropagation(): void }) => {
+      const target = event.target as ScopeElement | null;
+      const scope = target?.closest?.("[data-find-scope]") as (ScopeElement & { offsetParent: unknown }) | null
+        ?? Array.from(document.querySelectorAll("[data-find-scope]")).find((element) => element.offsetParent !== null) ?? null;
+      // Only the visible reader handles shortcuts; Documents keeps a hidden reader mounted.
+      if (!scope || scope.offsetParent === null) return;
+      if (enabled && event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); onFind(); }
+      if ((event.ctrlKey || event.metaKey) && ["=", "+", "-", "0"].includes(event.key)) {
+        if (event.key === "0") onZoomReset?.();
+        else if (event.key === "-") onZoomOut?.();
+        else onZoomIn?.();
+        event.preventDefault(); event.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [enabled, onFind, onZoomIn, onZoomOut, onZoomReset]);
   if (Platform.OS !== "web") return createElement(View, { style: { flex: 1 } }, children);
   return createElement("div", {
+    "data-find-scope": "true",
     style: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
-    onKeyDown: (event: { key: string; ctrlKey: boolean; metaKey: boolean; preventDefault(): void; stopPropagation(): void }) => {
-      if (enabled && event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); onFind(); }
+    onWheel: (event: { ctrlKey: boolean; metaKey: boolean; deltaY: number; preventDefault(): void; stopPropagation(): void; target: ScopeElement }) => {
+      if (!(event.ctrlKey || event.metaKey) || !onZoomWheel || event.target.closest("input,textarea")) return;
+      onZoomWheel(Math.exp(-event.deltaY * 0.002));
+      event.preventDefault(); event.stopPropagation();
     },
     onMouseDown: (event: { target: ScopeElement; currentTarget: ScopeElement }) => {
       if (event.target.closest("input,textarea,button,a,audio,video,[role=button],[tabindex]")) return;

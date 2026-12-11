@@ -7,7 +7,7 @@ import { PIN_LABEL_MAX_CHARS, PINS_MAX_PER_FILE } from "../shared/limits";
 import { viewerStatePinRpc } from "../shared/rpc";
 import { workspace } from "./helpers";
 
-const position = { type: "page" as const, index: 4, zoom: 2, text: false };
+const position = { type: "page" as const, index: 4, zoomMode: "manual" as const, zoom: { mode: "manual" as const, scale: 2 }, text: false };
 
 describe("page pins", () => {
   it("keeps pins beside the reading position, with an optional label and the revision at creation", async () => {

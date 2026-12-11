@@ -58,7 +58,7 @@ interface DocumentFile {
   passwordKey: string;
 }
 
-type PageRequest = { index: number; maxWidth?: number };
+type PageRequest = { index: number; maxWidth?: number; maxHeight?: number };
 type TextRequest = { index: number };
 type RowsRequest = { sheet: number; rowOffset: number; columnOffset: number; maxColumns?: number; maxRows?: number; detail?: boolean };
 type BlocksRequest = { cursor: number };
@@ -142,8 +142,9 @@ const cached = <T>(file: DocumentFile, name: string, compute: () => Promise<T>, 
 const heavyCached = <T>(file: DocumentFile, name: string, compute: (signal: AbortSignal) => Promise<T>, sizeOf?: (value: T) => number) =>
   cached(file, name, () => heavy(compute), sizeOf);
 
-function fitFor(maxWidth: number | undefined): Fit {
-  return { maxWidth: Math.min(maxWidth ?? DEFAULT_RENDER_WIDTH_PX, MAX_RENDER_EDGE_PX), maxBytes: IMAGE_BUDGET_BYTES };
+function fitFor(maxWidth: number | undefined, maxHeight?: number): Fit {
+  return { maxWidth: Math.min(maxWidth ?? DEFAULT_RENDER_WIDTH_PX, MAX_RENDER_EDGE_PX),
+    maxHeight: maxHeight === undefined ? undefined : Math.min(maxHeight, MAX_RENDER_EDGE_PX), maxBytes: IMAGE_BUDGET_BYTES };
 }
 
 function inRange(index: number, count: number, noun: string): void {
@@ -203,14 +204,14 @@ function imageHandler(kind: "image-raster" | "image-decoded", family: ImageFamil
         return { ...(await imageSize(bytes, family)), ...(animation ? { animation } : {}) };
       })),
     }),
-    page: async (file, { index, maxWidth }) => {
+    page: async (file, { index, maxWidth, maxHeight }) => {
       inRange(index, 1, "Page");
-      const fit = fitFor(maxWidth);
-      return heavyCached(file, `image\0${fit.maxWidth}`, async () => {
+      const fit = fitFor(maxWidth, maxHeight);
+      return heavyCached(file, `image\0${fit.maxWidth}\0${fit.maxHeight ?? 0}`, async () => {
         const bytes = await readFile(file.path);
         const source = await imageSize(bytes, family);
         const image = await renderImage(bytes, family, fit);
-        return { kind, revision: file.revision, sourceWidth: source.width, sourceHeight: source.height, image };
+        return { kind, revision: file.revision, sourceWidth: source.width, sourceHeight: source.height, naturalWidth: source.width, naturalHeight: source.height, image };
       });
     },
     thumbnail: async (file, request) => {
@@ -243,10 +244,10 @@ function imageHandler(kind: "image-raster" | "image-decoded", family: ImageFamil
 const HANDLERS: { readonly [K in DocumentKind]: KindHandler } = {
   pdf: {
     open: async (file) => ({ kind: "pdf", revision: file.revision, pageCount: await heavy((signal) => pdfPageCount(file, signal)) }),
-    page: async (file, { index, maxWidth }) => {
-      const fit = fitFor(maxWidth);
-      const { pageCount, image } = await heavyCached(file, `page\0${index}\0${fit.maxWidth}`, (signal) => renderPdfPage(file, index, fit, signal));
-      return { kind: "pdf", revision: file.revision, index, pageCount, image };
+    page: async (file, { index, maxWidth, maxHeight }) => {
+      const fit = fitFor(maxWidth, maxHeight);
+      const { pageCount, image, ...natural } = await heavyCached(file, `page\0${index}\0${fit.maxWidth}\0${fit.maxHeight ?? 0}`, (signal) => renderPdfPage(file, index, fit, signal));
+      return { kind: "pdf", revision: file.revision, index, pageCount, ...natural, image };
     },
     thumbnail: async (file, request) => {
       const { index, width, keepOpen } = request;
@@ -374,10 +375,11 @@ const HANDLERS: { readonly [K in DocumentKind]: KindHandler } = {
   },
   pptx: {
     open: async (file) => ({ kind: "pptx", revision: file.revision, slideCount: (await deck(file)).slides.length }),
-    page: async (file, { index }) => {
+    page: async (file, { index, maxWidth, maxHeight }) => {
       const slides = await deck(file);
       inRange(index, slides.slides.length, "Slide");
-      const slide = await heavyCached(file, `slide\0${index}`, () => renderSlide(slides, index));
+      const fit = fitFor(maxWidth, maxHeight);
+      const slide = await heavyCached(file, `slide\0${index}\0${fit.maxWidth}\0${fit.maxHeight ?? 0}`, () => renderSlide(slides, index, fit));
       return { kind: "pptx", revision: file.revision, index, slideCount: slides.slides.length, ...slide };
     },
     thumbnail: async (file, request) => {

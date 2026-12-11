@@ -27,10 +27,10 @@ describe("changed since explicitly reviewed", () => {
     const store = new ViewerStateStore(directory);
     const { revision } = await openDocument({ root, path: "report.csv" });
     const key = await store.key(root, "report.csv");
-    await store.write(key, { type: "grid", sheet: 0, rowOffset: 0, columnOffset: 0 });
+    await store.write(key, { type: "grid", sheet: 0, rowOffset: 0, columnOffset: 0, zoomMode: "manual", zoom: { mode: "manual", scale: 1 } });
     expect((await readViewerState(store, root, "report.csv")).review).toBeNull();
     expect(await markReviewed(store, root, "report.csv", revision)).toEqual({ review: { revision, at: Date.now() }, revision });
-    await store.write(key, { type: "grid", sheet: 0, rowOffset: 40, columnOffset: 0 });
+    await store.write(key, { type: "grid", sheet: 0, rowOffset: 40, columnOffset: 0, zoomMode: "manual", zoom: { mode: "manual", scale: 1 } });
     expect((await readViewerState(new ViewerStateStore(directory), root, "report.csv")).review).toEqual({ revision, at: Date.now() });
   });
 
@@ -66,7 +66,7 @@ describe("changed since explicitly reviewed", () => {
   it("ignores reading positions: saving a viewport never marks a document reviewed", async () => {
     const root = workspace({ "a.csv": "a\n" });
     const store = new ViewerStateStore(workspace());
-    await store.write(await store.key(root, "a.csv"), { type: "grid", sheet: 0, rowOffset: 10, columnOffset: 0 });
+    await store.write(await store.key(root, "a.csv"), { type: "grid", sheet: 0, rowOffset: 10, columnOffset: 0, zoomMode: "manual", zoom: { mode: "manual", scale: 1 } });
     expect((await listRecent(root, {}, store)).entries[0]).not.toHaveProperty("review");
     expect((await readViewerState(store, root, "a.csv")).review).toBeNull();
   });

@@ -7,29 +7,36 @@ import { revisionOf } from "../server/revision";
 import { zoomFor } from "../shared/viewer-state";
 import { workspace } from "./helpers";
 
-const position = { type: "page" as const, index: 4, zoom: 2, text: true };
+const position = { type: "page" as const, index: 4, zoomMode: "manual" as const, zoom: { mode: "manual" as const, scale: 2 }, text: true };
 const posix = process.platform !== "win32";
 describe("zoom per layout class", () => {
+  const fit = { mode: "fit-width" as const, scale: 1 };
+  const wide = { mode: "manual" as const, scale: 1.5 };
+  const compact = { mode: "manual" as const, scale: 2 };
   it("keeps a wide zoom off the phone while page and text mode stay shared", async () => {
     const store = new ViewerStateStore(workspace());
-    await store.write("doc", { type: "page", index: 3, zoom: 1.5, text: false, zooms: { wide: 1.5 } });
+    await store.write("doc", { type: "page", index: 3, zoomMode: wide.mode, zoom: wide, text: false, zooms: { wide } });
     const desktop = (await store.read("doc"))!.position!;
-    expect(desktop).toMatchObject({ index: 3 });
-    expect(zoomFor(desktop as never, "compact")).toBe(1);
-    expect(zoomFor(desktop as never, "wide")).toBe(1.5);
-    await store.write("doc", { type: "page", index: 5, zoom: 2, text: true, zooms: { compact: 2 } });
-    const merged = (await store.read("doc"))!.position!;
-    expect(merged).toEqual({ type: "page", index: 5, zoom: 2, text: true, zooms: { wide: 1.5, compact: 2 } });
+    expect(zoomFor(desktop as never, "compact")).toEqual(fit);
+    expect(zoomFor(desktop as never, "wide")).toEqual(wide);
+    await store.write("doc", { type: "page", index: 5, zoomMode: compact.mode, zoom: compact, text: true, zooms: { compact } });
+    expect((await store.read("doc"))!.position).toMatchObject({ zooms: { wide, compact } });
   });
 
-  it("treats a zoom saved before layouts were tracked as a wide zoom", async () => {
-    const legacy = { type: "page" as const, index: 0, zoom: 2, text: false };
-    expect(zoomFor(legacy, "wide")).toBe(2);
-    expect(zoomFor(legacy, "compact")).toBe(1);
-    const store = new ViewerStateStore(workspace());
-    await store.write("doc", legacy);
-    await store.write("doc", { ...legacy, zoom: 1, zooms: { compact: 1 } });
-    expect((await store.read("doc"))!.position).toMatchObject({ zooms: { wide: 2, compact: 1 } });
+  it("migrates version 1 positions: 1 becomes fit-width, other values stay manual", async () => {
+    const directory = workspace();
+    const legacy = { type: "page", index: 0, zoom: 2, text: false, zooms: { wide: 1, compact: 1.5 } };
+    writeFileSync(join(directory, "positions.json"), JSON.stringify({ version: 1, entries: { doc: { position: legacy, touched: 1 }, fit: { position: { ...legacy, zoom: 1 }, touched: 2 } } }));
+    const store = new ViewerStateStore(directory);
+    const migrated = (await store.read("doc"))!.position!;
+    expect(zoomFor(migrated as never, "wide")).toEqual(fit);
+    expect(zoomFor(migrated as never, "compact")).toEqual(wide);
+    expect(zoomFor((await store.read("fit"))!.position as never, "wide")).toEqual(fit);
+    await store.write("doc", { type: "page", index: 1, zoomMode: "fit-height", zoom: fit, text: false, zooms: { wide: fit } });
+    const saved = JSON.parse(readFileSync(join(directory, "positions.json"), "utf8"));
+    expect(saved.version).toBe(2);
+    expect(saved.entries.doc.position.zoomMode).toBe("fit-height");
+    expect(saved.entries.fit.position.zoomMode).toBe("fit-width");
   });
 });
 
@@ -50,7 +57,7 @@ describe("durable viewer positions", () => {
     const directory = workspace({ "positions.json": "broken" });
     const store = new ViewerStateStore(directory);
     expect(await store.read("one")).toBeNull();
-    await expect(store.write("one", { ...position, zoom: 50 })).rejects.toThrow();
+    await expect(store.write("one", { ...position, index: -1 })).rejects.toThrow();
     const entries = Object.fromEntries(Array.from({ length: 505 }, (_, index) => [`key${index}`, { position, touched: index }]));
     writeFileSync(join(directory, "positions.json"), JSON.stringify({ version: 1, entries }));
     await store.write("newest", position);
@@ -71,7 +78,7 @@ describe("durable viewer positions", () => {
   });
   it("stores spreadsheet positions by sheet index, never sheet names", async () => {
     const directory = workspace();
-    const grid = { type: "grid" as const, sheet: 2, rowOffset: 200, columnOffset: 50 };
+    const grid = { type: "grid" as const, sheet: 2, rowOffset: 200, columnOffset: 50, zoomMode: "manual" as const, zoom: { mode: "manual" as const, scale: 1 } };
     await new ViewerStateStore(directory).write("book", { ...grid, sheetName: "Salaries 2026" } as never);
     const text = readFileSync(join(directory, "positions.json"), "utf8");
     expect(text).not.toContain("Salaries");

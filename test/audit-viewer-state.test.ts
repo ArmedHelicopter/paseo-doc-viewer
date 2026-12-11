@@ -5,7 +5,7 @@ import { stateDirectory, ViewerStateStore } from "../server/viewer-state";
 import { pluginModule, runCapped } from "./capped-child";
 import { workspace } from "./helpers";
 
-const pos = (index: number) => ({ type: "page" as const, index, zoom: 1, text: false });
+const pos = (index: number) => ({ type: "page" as const, index, zoomMode: "fit-width" as const, zoom: { mode: "fit-width" as const, scale: 1 }, text: false });
 const keys = (dir: string) => Object.keys(JSON.parse(readFileSync(join(dir, "positions.json"), "utf8")).entries).sort();
 
 // Audit (post 0.4.0): viewer-state.ts had one queue per process but no cross-process lock, and the
@@ -52,7 +52,7 @@ describe("audit: viewer state across processes", () => {
     const script = (name: string) =>
       `import { ViewerStateStore } from ${pluginModule("server/viewer-state.ts")};
        const store = new ViewerStateStore(${JSON.stringify(dir)});
-       await Promise.all(Array.from({ length: 20 }, (_, i) => store.write("${name}" + i, { type: "page", index: i, zoom: 1, text: false })));
+       await Promise.all(Array.from({ length: 20 }, (_, i) => store.write("${name}" + i, { type: "page", index: i, zoomMode: "fit-width", zoom: { mode: "fit-width", scale: 1 }, text: false })));
        console.log("done");`;
     const results = await Promise.all(["P", "Q", "R"].map((name) => runCapped(script(name), [], 256)));
     for (const result of results) expect(result.stdout.trim()).toBe("done");

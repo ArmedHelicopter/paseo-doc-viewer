@@ -21,7 +21,7 @@ const record = z.object({
 });
 type Entry = Omit<z.infer<typeof record>, "touched">;
 export type DocumentMarks = { reviewed?: string; opened?: string };
-type Stored = { version: 1; entries: Record<string, z.infer<typeof record>> };
+type Stored = { version: 2; entries: Record<string, z.infer<typeof record>> };
 const MAX_ENTRIES = 500;
 const MAX_BYTES = 1024 * 1024;
 // A larger file is still read so its most recent entries survive the next write.
@@ -45,12 +45,12 @@ export function stateDirectory(env: NodeJS.ProcessEnv = process.env, home = home
 function parseStored(text: string): Stored {
   const data = JSON.parse(text) as { version?: unknown; entries?: unknown };
   const entries: Stored["entries"] = {};
-  if (data?.version !== 1 || typeof data.entries !== "object" || data.entries === null) return { version: 1, entries };
+  if ((data?.version !== 1 && data?.version !== 2) || typeof data.entries !== "object" || data.entries === null) return { version: 2, entries };
   for (const [key, value] of Object.entries(data.entries)) {
     const parsed = record.safeParse(value);
     if (parsed.success) entries[key] = parsed.data;
   }
-  return { version: 1, entries };
+  return { version: 2, entries };
 }
 
 // One store per daemon process; all reads and writes pass through the same queue, and writes also
@@ -157,11 +157,11 @@ export class ViewerStateStore {
       if ((await stat(path)).size > MAX_READ_BYTES) throw new SyntaxError("positions.json is too large");
       return parseStored(await readFile(path, "utf8"));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, entries: {} };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, entries: {} };
       if (!(error instanceof SyntaxError)) throw error;
       console.error("[doc-viewer] saved viewer state could not be read; keeping it as positions.json.bad:", error.message);
       await rename(path, `${path}.bad`).catch(() => {});
-      return { version: 1, entries: {} };
+      return { version: 2, entries: {} };
     }
   }
 

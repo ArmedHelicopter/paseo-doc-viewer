@@ -49,8 +49,8 @@ export function recentQueryOptions(workspaceId: string, filter: BrowseFilter & {
   };
 }
 
-export function pageQueryKey(workspaceId: string, path: string, revision: string, index: number, width: number | null) {
-  return ["doc.page", workspaceId, path, revision, index, width] as const;
+export function pageQueryKey(workspaceId: string, path: string, revision: string, index: number, width: number | null, height: number | null = null) {
+  return ["doc.page", workspaceId, path, revision, index, width, height] as const;
 }
 
 export function blocksQueryKey(workspaceId: string, path: string, revision: string) {

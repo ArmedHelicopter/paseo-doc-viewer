@@ -2,6 +2,7 @@ import type { SearchMatch, SearchNavigation } from "../shared/search";
 import { activeInPart, Highlight } from "./highlight";
 import { pageHighlights, type PageHighlight } from "./highlights";
 import { layoutClass, zoomFor, type ViewerPosition } from "../shared/viewer-state";
+import { manualZoom, PAGE_ZOOM_STEPS, type ZoomState } from "../shared/zoom";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
@@ -13,23 +14,18 @@ import { type ImageAnimation, animationFormat, loadAnimation } from "./animation
 import {
   clampIndex,
   fitSize,
-  imageFitWidth,
-  nextZoomStep,
   omittedImagesNote,
   pageRequests,
   pageTextNote,
-  previousZoomStep,
   retryPage,
   stripItems,
   zoomedText,
-  zoomGroupWidth,
-  zoomLabel,
 } from "./paging";
 import { PageMap } from "./page-map";
 import { PageNavigation } from "./page-navigation";
 import { animationQueryKey, pageQueryKey, textQueryKey } from "./queries";
 import { ErrorState, LoadingState, type Styles, ToolbarButton } from "./ui";
-import { useFitWidth } from "./use-fit-width";
+import { useZoomPolicy } from "./use-zoom-policy";
 import { usePinchZoom } from "./use-pinch-zoom";
 import { NATIVE_MEDIA_REQUEST_BYTES, MEDIA_REQUEST_BYTES } from "./media";
 import { TransferState } from "./transfer-state";
@@ -52,19 +48,20 @@ export interface PageViewerProps {
   theme: PluginTheme;
   styles: Styles;
   onActivePage?: (index: number) => void;
+  zoom: ZoomState;
+  onZoomChange(zoom: ZoomState): void;
+  onDisplayScale?(scale: number): void;
+  natural?: { width: number; height: number };
 }
 
 const NOUN = { pdf: "Page", pptx: "Slide", image: "Image" } as const;
-const ZOOM_LABEL_WIDTH = 44;
-// An icon button is its 14 pt icon plus 8 pt padding per side, or the control size if larger.
-const ICON_BUTTON_WIDTH = 30;
 const IMAGE_LABEL_SPACE = 28;
 
 function dataUri(image: EncodedImage): string {
   return `data:${image.mimeType};base64,${image.data}`;
 }
 
-export function PageViewer({ workspaceId, path, revision, kind, count, password, animation, theme, styles, initialPosition, onPositionChange, navigation, searchMatches, pageMap, onActivePage }: PageViewerProps) {
+export function PageViewer({ workspaceId, path, revision, kind, count, password, animation, theme, styles, initialPosition, onPositionChange, navigation, searchMatches, pageMap, onActivePage, zoom: zoomState, onZoomChange, onDisplayScale, natural }: PageViewerProps) {
   const fetchPage = useRpc(docPageRpc);
   const fetchText = useRpc(docTextRpc);
   const fetchChunk = useRpc(mediaChunkRpc);
@@ -73,7 +70,6 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
   const initial = initialPosition?.type === "page" ? initialPosition : null;
   const [index, setIndex] = useState(initial?.index ?? 0);
   const layout = layoutClass(styles.compact);
-  const [zoom, setZoom] = useState(initial ? zoomFor(initial, layout) : 1);
   const [showText, setShowText] = useState(initial?.text ?? false);
   // A PDF search result opens the page text without changing the remembered mode,
   // unless the match carries page boxes: then the page itself shows the highlight.
@@ -84,27 +80,32 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
     setIndex(navigation.target.index);
     if (kind === "pdf") setSearchText(!navigation.boxes?.length);
   }, [navigation, kind]);
-  const { contentWidth, contentHeight, requestWidth, onLayout } = useFitWidth(styles.gutter * 2, kind === "pptx" ? 1 : zoom);
 
   const active = clampIndex(index, count);
   const requests = pageRequests(active, count);
 
   useEffect(() => { onActivePage?.(active); }, [active, onActivePage]);
-  useEffect(() => { onPositionChange?.({ type: "page", index: active, zoom, text: showText, zooms: { [layout]: zoom } }); }, [active, zoom, showText, layout, onPositionChange]);
+  useEffect(() => { onPositionChange?.({ type: "page", index: active, zoomMode: zoomState.mode, zoom: zoomState, text: showText, zooms: { [layout]: zoomState } }); }, [active, zoomState, showText, layout, onPositionChange]);
 
   useEffect(() => {
     if (active !== index) setIndex(active);
   }, [active, index]);
 
-  const pageKey = (target: number) => pageQueryKey(workspaceId, path, revision, target, requestWidth);
+  const pageKey = (target: number) => pageQueryKey(workspaceId, path, revision, target, requestWidth, requestHeight);
+  const [knownNatural, setKnownNatural] = useState(natural);
+  const { contentWidth, requestWidth, requestHeight, scale: zoom, onLayout } = useZoomPolicy({ natural: knownNatural, zoom: zoomState, allowUpscale: kind === "image", inset: styles.gutter * 2, verticalInset: kind === "image" ? IMAGE_LABEL_SPACE : 0 });
   const page = useQuery({
     queryKey: pageKey(active),
-    queryFn: () => fetchPage({ workspaceId, path, password, index: active, maxWidth: requestWidth ?? undefined }),
+    queryFn: () => fetchPage({ workspaceId, path, password, index: active, maxWidth: requestWidth ?? undefined, maxHeight: requestHeight ?? undefined }),
     enabled: requestWidth !== null && requests.current !== null && !textMode,
     placeholderData: (previous) => previous,
     staleTime: Infinity,
     retry: retryPage,
   });
+  useEffect(() => {
+    if (page.data) setKnownNatural({ width: page.data.naturalWidth, height: page.data.naturalHeight });
+  }, [page.data]);
+  useEffect(() => { onDisplayScale?.(zoom); }, [zoom, onDisplayScale]);
   const pageText = useQuery({
     queryKey: textQueryKey(workspaceId, path, revision, active),
     queryFn: () => fetchText({ workspaceId, path, password, index: active }),
@@ -135,11 +136,11 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
     if (requestWidth === null || next === null || textMode) return;
     void queryClient.prefetchQuery({
       queryKey: pageKey(next),
-      queryFn: () => fetchPage({ workspaceId, path, password, index: next, maxWidth: requestWidth }),
+      queryFn: () => fetchPage({ workspaceId, path, password, index: next, maxWidth: requestWidth, maxHeight: requestHeight ?? undefined }),
       staleTime: Infinity,
       retry: retryPage,
     });
-  }, [queryClient, fetchPage, workspaceId, path, password, revision, requests.prefetch, requestWidth, textMode]);
+  }, [queryClient, fetchPage, workspaceId, path, password, revision, requests.prefetch, requestWidth, requestHeight, textMode]);
 
   const noun = NOUN[kind];
   const paged = count > 1;
@@ -153,7 +154,7 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
       () => toast.error("Could not copy the page text"),
     );
   };
-  const { zoomTo, frameProps, outerProps, panProps, bodyProps } = usePinchZoom(zoom, setZoom, zoomable && page.data !== undefined, styles.gutter);
+  const { frameProps, outerProps, panProps, bodyProps } = usePinchZoom(zoom, (next) => onZoomChange(manualZoom(next, PAGE_ZOOM_STEPS)), zoomable && page.data !== undefined, styles.gutter);
 
   // Search matches on the page being shown; the selected one scrolls into view once per navigation,
   // measured from the rendered box itself so it works at any zoom.
@@ -185,9 +186,8 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
           <View style={{ width: 16, alignItems: "center" }}>
             {(textMode ? pageText.isFetching : page.isFetching) ? <ActivityIndicator size="small" color={theme.colors.foregroundMuted} /> : null}
           </View>
-          {/* Phones drop Reset to keep 44 pt targets on one row; Fit and the page map cover it. */}
           {styles.compact ? null : <ToolbarButton theme={theme} styles={styles} icon="RotateCcw" accessibilityLabel="Reset reading position"
-            onPress={() => { setIndex(0); setZoom(1); setShowText(false); setSearchText(false); }} />}
+            onPress={() => { setIndex(0); onZoomChange({ mode: kind === "image" ? "fit-page" : "fit-width", scale: 1 }); setShowText(false); setSearchText(false); }} />}
           {kind === "pdf" ? (
             <ToolbarButton
               theme={theme}
@@ -199,53 +199,8 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
               onPress={() => { setShowText(!textMode); setSearchText(false); }}
             />
           ) : null}
-          <View
-            style={[
-              styles.toolbarGroup,
-              { width: zoomGroupWidth({ button: Math.max(ICON_BUTTON_WIDTH, styles.controlSize), label: ZOOM_LABEL_WIDTH, gap: styles.compact ? 4 : 8 }),
-                gap: styles.compact ? 4 : 8, justifyContent: "flex-end" },
-            ]}
-          >
-            {textMode ? (
-              <ToolbarButton
-                theme={theme}
-                styles={styles}
-                icon="Copy"
-                accessibilityLabel="Copy page text"
-                disabled={copyable === null}
-                onPress={copyPageText}
-              />
-            ) : (
-              <>
-                <ToolbarButton
-                  theme={theme}
-                  styles={styles}
-                  icon="ZoomOut"
-                  accessibilityLabel="Zoom out"
-                  disabled={!zoomable || zoom === 1}
-                  onPress={() => zoomTo(previousZoomStep(zoom))}
-                />
-                <View style={{ width: ZOOM_LABEL_WIDTH }}>
-                  <ToolbarButton
-                    theme={theme}
-                    styles={styles}
-                    label={zoomLabel(zoom)}
-                    accessibilityLabel="Fit to width"
-                    disabled={!zoomable || zoom === 1}
-                    onPress={() => zoomTo(1)}
-                  />
-                </View>
-                <ToolbarButton
-                  theme={theme}
-                  styles={styles}
-                  icon="ZoomIn"
-                  accessibilityLabel="Zoom in"
-                  disabled={!zoomable || zoom === nextZoomStep(zoom)}
-                  onPress={() => zoomTo(nextZoomStep(zoom))}
-                />
-              </>
-            )}
-          </View>
+          {textMode ? <ToolbarButton theme={theme} styles={styles} icon="Copy" accessibilityLabel="Copy page text"
+            disabled={copyable === null} onPress={copyPageText} /> : null}
         </View>
       ) : null}
       {animationMimeType && motion.isFetching ? <TransferState compact theme={theme} styles={styles} title="Loading animation"
@@ -280,9 +235,9 @@ export function PageViewer({ workspaceId, path, revision, kind, count, password,
           ) : !page.data ? (
             <LoadingState theme={theme} styles={styles} />
           ) : (
-            <ScrollView {...panProps} horizontal showsHorizontalScrollIndicator={zoom > 1}>
-              <View {...bodyProps}>
-                <PageBody page={page.data} animationUri={motion.data} contentWidth={contentWidth} contentHeight={contentHeight} zoom={zoom} theme={theme} styles={styles} noun={noun} query={navigation?.query}
+            <ScrollView {...panProps} horizontal showsHorizontalScrollIndicator={zoom > 1} contentContainerStyle={{ alignItems: "center" }}>
+              <View {...bodyProps} style={{ alignSelf: "center" }}>
+                <PageBody page={page.data} animationUri={motion.data} contentWidth={contentWidth} zoom={zoom} theme={theme} styles={styles} noun={noun} query={navigation?.query}
                   active={navigation?.target.type === "page" && navigation.target.index === active ? navigation.start : undefined}
                   highlights={page.data.kind === "pdf" && page.data.index === active ? highlights : undefined}
                   onRevealMatch={navigation?.boxes?.length ? revealMatch : undefined} />
@@ -385,7 +340,6 @@ const PageBody = memo(function PageBody({
   page,
   animationUri,
   contentWidth,
-  contentHeight,
   zoom,
   theme,
   styles,
@@ -398,7 +352,6 @@ const PageBody = memo(function PageBody({
   page: DocPageOutput;
   animationUri?: string;
   contentWidth: number;
-  contentHeight: number;
   zoom: number;
   theme: PluginTheme;
   styles: Styles;
@@ -482,8 +435,7 @@ const PageBody = memo(function PageBody({
       </View>
     );
   }
-  const source = { width: page.sourceWidth, height: page.sourceHeight };
-  const width = zoomed(imageFitWidth({ panelWidth: contentWidth, panelHeight: contentHeight - IMAGE_LABEL_SPACE - styles.bottomInset, source }));
+  const width = zoomed(contentWidth);
   return (
     <View style={{ alignItems: "center", gap: 8, width: Math.max(contentWidth, width) }}>
       <FittedImage image={page.image} uri={animationUri} width={width} label="Image" />

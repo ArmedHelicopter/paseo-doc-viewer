@@ -11,9 +11,14 @@ import { fitSize, retryPage } from "./paging";
 import { blocksQueryKey } from "./queries";
 import { ErrorState, LoadingState, MessageState, type Styles, ToolbarButton } from "./ui";
 import { useFitWidth } from "./use-fit-width";
+import { layoutClass, type ViewerPosition } from "../shared/viewer-state";
+import type { ZoomState } from "../shared/zoom";
 
 export interface BlocksViewerProps {
   navigation?: SearchNavigation | null;
+  initialPosition?: ViewerPosition | null;
+  onPositionChange?(position: ViewerPosition): void;
+  zoom: ZoomState;
   workspaceId: string;
   path: string;
   revision: string;
@@ -24,12 +29,13 @@ export interface BlocksViewerProps {
 const READING_WIDTH = 720;
 const HEADING_SIZE = [22, 20, 18, 16, 15, 14] as const;
 
-export function BlocksViewer({ workspaceId, path, revision, theme, styles, navigation }: BlocksViewerProps) {
+export function BlocksViewer({ workspaceId, path, revision, theme, styles, navigation, initialPosition, onPositionChange, zoom }: BlocksViewerProps) {
   const fetchBlocks = useRpc(docBlocksRpc);
   const [start, setStart] = useState(0);
   useEffect(() => setStart(0), [revision]);
   useEffect(() => { if (navigation?.target.type === "block") setStart(navigation.target.index); }, [navigation]);
   const { contentWidth, onLayout } = useFitWidth(styles.gutter * 2);
+  useEffect(() => { onPositionChange?.({ type: "page", index: 0, zoomMode: zoom.mode, zoom, text: false, zooms: { [layoutClass(styles.compact)]: zoom } }); }, [zoom, onPositionChange, styles.compact]);
   const query = useInfiniteQuery({
     queryKey: [...blocksQueryKey(workspaceId, path, revision), start],
     queryFn: ({ pageParam }) => fetchBlocks({ workspaceId, path, cursor: pageParam }),
@@ -61,7 +67,7 @@ export function BlocksViewer({ workspaceId, path, revision, theme, styles, navig
           }}
           renderItem={({ item, index }) => (
             <View style={{ width }}>
-              <Block block={item} width={width} theme={theme} styles={styles} query={navigation?.query}
+              <Block block={item} width={width} theme={theme} styles={styles} zoom={zoom.mode === "manual" ? zoom.scale : 1} query={navigation?.query}
                 active={navigation?.target.type === "block" && navigation.target.index === start + index ? navigation.start : undefined} />
             </View>
           )}
@@ -82,13 +88,15 @@ export function BlocksViewer({ workspaceId, path, revision, theme, styles, navig
   );
 }
 
-function Block({ block, width, theme, styles, query, active }: { block: DocBlock; width: number; theme: PluginTheme; styles: Styles; query?: string; active?: number }) {
+function Block({ block, width, theme, styles, zoom, query, active }: { block: DocBlock; width: number; theme: PluginTheme; styles: Styles; zoom: number; query?: string; active?: number }) {
+  const content = [styles.content, { fontSize: styles.content.fontSize * zoom, lineHeight: styles.content.lineHeight * zoom }];
+  const text = [styles.text, { fontSize: styles.text.fontSize * zoom }];
   switch (block.type) {
     case "heading":
       return (
         <Text
           accessibilityRole="header"
-          style={{ color: theme.colors.foreground, fontSize: HEADING_SIZE[block.level - 1], fontWeight: "500", marginTop: 8 }}
+          style={{ color: theme.colors.foreground, fontSize: HEADING_SIZE[block.level - 1] * zoom, fontWeight: "500", marginTop: 8 }}
           selectable
         >
           <Highlight text={block.text} query={query} theme={theme} active={active} />
@@ -96,7 +104,7 @@ function Block({ block, width, theme, styles, query, active }: { block: DocBlock
       );
     case "paragraph":
       return (
-        <Text style={styles.content} selectable>
+        <Text style={content} selectable>
           <Highlight text={block.text} query={query} theme={theme} active={active} />
         </Text>
       );
@@ -105,10 +113,10 @@ function Block({ block, width, theme, styles, query, active }: { block: DocBlock
         <View style={{ gap: 4 }}>
           {block.items.map((item, position) => (
             <View key={position} style={{ flexDirection: "row", gap: 8 }}>
-              <Text style={[styles.content, { minWidth: 20, color: theme.colors.foregroundMuted }]}>
+              <Text style={[...content, { minWidth: 20, color: theme.colors.foregroundMuted }]}>
                 {block.ordered ? `${position + 1}.` : "•"}
               </Text>
-              <Text style={[styles.content, { flex: 1 }]} selectable>
+              <Text style={[...content, { flex: 1 }]} selectable>
                 <Highlight text={item} query={query} theme={theme} active={activeInPart(block.items, position, active)} />
               </Text>
             </View>
@@ -136,7 +144,7 @@ function Block({ block, width, theme, styles, query, active }: { block: DocBlock
                       borderLeftColor: theme.colors.border,
                     }}
                   >
-                    <Text style={styles.text} selectable>
+                    <Text style={text} selectable>
                       <Highlight text={cell} query={query} theme={theme}
                         active={activeInPart(block.rows[rowIndex]!, cellIndex, activeInPart(block.rows.map((cells) => cells.join("\t")), rowIndex, active))} />
                     </Text>

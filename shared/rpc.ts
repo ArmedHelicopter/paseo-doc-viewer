@@ -61,6 +61,7 @@ export const docPageRpc = defineRpc({
     password,
     index: z.number().int().nonnegative(),
     maxWidth: z.number().int().positive().optional(),
+    maxHeight: z.number().int().positive().optional(),
   }),
   output: z.discriminatedUnion("kind", [
     z.object({
@@ -68,6 +69,9 @@ export const docPageRpc = defineRpc({
       revision,
       index: z.number().int().nonnegative(),
       pageCount: z.number().int().nonnegative(),
+      // PDF page dimensions in points (1/72 inch).
+      naturalWidth: z.number().positive(),
+      naturalHeight: z.number().positive(),
       image: encodedImage,
     }),
     z.object({
@@ -75,6 +79,9 @@ export const docPageRpc = defineRpc({
       revision,
       index: z.number().int().nonnegative(),
       slideCount: z.number().int().nonnegative(),
+      // Slide dimensions in points (1/72 inch).
+      naturalWidth: z.number().positive(),
+      naturalHeight: z.number().positive(),
       texts: z.array(z.string()),
       images: z.array(encodedImage),
       omittedImages: z.number().int().nonnegative(),
@@ -85,6 +92,9 @@ export const docPageRpc = defineRpc({
       revision,
       sourceWidth: z.number().int().positive(),
       sourceHeight: z.number().int().positive(),
+      // Original image dimensions in pixels.
+      naturalWidth: z.number().int().positive(),
+      naturalHeight: z.number().int().positive(),
       image: encodedImage,
     }),
   ]),

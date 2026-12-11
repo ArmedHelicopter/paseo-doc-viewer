@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { DEFAULT_RENDER_WIDTH_PX, MAX_RESPONSE_BYTES } from "../shared/limits";
+import { MAX_RESPONSE_BYTES } from "../shared/limits";
 import { ERROR_MESSAGES, errorText } from "../shared/errors";
 import { decodeEntities } from "./html";
 import { embeddedImage, oneColor } from "./images";
@@ -9,6 +9,8 @@ import { readEntry, readText, type ZipIndex } from "./zip";
 export interface Deck {
   index: ZipIndex;
   slides: (string | null)[];
+  naturalWidth: number;
+  naturalHeight: number;
 }
 
 export interface Slide {
@@ -16,6 +18,8 @@ export interface Slide {
   images: EncodedImage[];
   omittedImages: number;
   omittedReasons: string[];
+  naturalWidth: number;
+  naturalHeight: number;
 }
 
 const SLIDE_BUDGET_BYTES = MAX_RESPONSE_BYTES - 64 * 1024;
@@ -95,13 +99,15 @@ export async function loadDeck(index: ZipIndex): Promise<Deck> {
   if (presentation === null) throw new Error(ERROR_MESSAGES.invalidOffice("pptx"));
   const targets = await relationships(index, "ppt/presentation.xml");
   const slides = [...presentation.matchAll(SLIDE_ID)].map(([, id]) => targets.get(id) ?? null);
-  return { index, slides };
+  const size = /<p:sldSz\b[^<>]*\bcx="(\d+)"[^<>]*\bcy="(\d+)"/.exec(presentation);
+  // OOXML slide dimensions are English Metric Units; 12700 EMU is one point.
+  return { index, slides, naturalWidth: size ? Number(size[1]) / 12700 : 960, naturalHeight: size ? Number(size[2]) / 12700 : 540 };
 }
 
-export async function renderSlide(deck: Deck, slideIndex: number): Promise<Slide> {
+export async function renderSlide(deck: Deck, slideIndex: number, fit?: Fit): Promise<Slide> {
   const part = deck.slides[slideIndex];
   const xml = part ? await readText(deck.index, part, "pptx") : null;
-  if (!part || xml === null) return { texts: [], images: [], omittedImages: 0, omittedReasons: [] };
+  if (!part || xml === null) return { texts: [], images: [], omittedImages: 0, omittedReasons: [], naturalWidth: deck.naturalWidth, naturalHeight: deck.naturalHeight };
   const texts = boundedTexts(xml);
   const targets = await relationships(deck.index, part);
   const parts: (string | null)[] = [];
@@ -138,7 +144,7 @@ export async function renderSlide(deck: Deck, slideIndex: number): Promise<Slide
       omit(errorText(ERROR_MESSAGES.tooLargeForBudget("Image")));
       continue;
     }
-    const image = await embeddedImage(bytes, { maxWidth: DEFAULT_RENDER_WIDTH_PX, maxBytes: base64Capacity(share) }, budget);
+    const image = await embeddedImage(bytes, { maxWidth: fit?.maxWidth ?? 1600, maxHeight: fit?.maxHeight, maxBytes: base64Capacity(share) }, budget);
     if (typeof image === "string") {
       omit(image);
       continue;
@@ -146,7 +152,7 @@ export async function renderSlide(deck: Deck, slideIndex: number): Promise<Slide
     images.push(image);
     remaining -= image.data.length + 256;
   }
-  return { texts, images, omittedImages, omittedReasons: [...reasons] };
+  return { texts, images, omittedImages, omittedReasons: [...reasons], naturalWidth: deck.naturalWidth, naturalHeight: deck.naturalHeight };
 }
 
 // Search reads only text and never decodes slide images.
