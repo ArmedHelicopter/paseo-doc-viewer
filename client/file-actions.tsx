@@ -1,4 +1,3 @@
-import type { PaseoApi } from "@getpaseo/client";
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
@@ -10,10 +9,10 @@ import { fileActionRpc, fileActionsRpc, type FileAction } from "../shared/file-a
 import { canDownloadOriginal } from "./web";
 import { ToolbarButton, type Styles } from "./ui";
 
-import { detectSameMachine } from "./file-action-policy";
+import { detectSameMachine, type PaseoHostsLike } from "./file-action-policy";
 
 export function useFileActions(workspaceId: string, path: string, platform: string) {
-  const paseo = usePaseo() as PaseoApi | null;
+  const paseo = usePaseo() as unknown as PaseoHostsLike | null;
   const [sameMachine, setSameMachine] = useState(false);
   useEffect(() => {
     let active = true;
