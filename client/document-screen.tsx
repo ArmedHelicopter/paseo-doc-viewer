@@ -30,6 +30,7 @@ import { OpenChooser } from "./open-chooser";
 import { layoutClass, zoomFor, type ViewerPosition } from "../shared/viewer-state";
 import { DOCX_ZOOM_STEPS, PAGE_ZOOM_STEPS, SHEET_ZOOM_STEPS, manualZoom, stepZoom, type ZoomMode, type ZoomState } from "../shared/zoom";
 import { ZoomControls } from "./zoom-controls";
+import { FileActions, useFileActions } from "./file-actions";
 
 // The Documents panel embeds this screen and passes its own opener, so stepping stays in the panel.
 // `phone` is the host's layout; the panel passes a compact layout for its narrow widths too.
@@ -63,7 +64,9 @@ export function DocumentScreen({ host, theme, layout, params, openDocument: open
   // A renamed or deleted file must not keep showing its cached pages.
   const gone = opened.error !== null && !originalReachable(opened.error);
   // The original stays downloadable when the preview cannot open.
-  const download = workspaceId && kindForPath(path) ? <DownloadOriginal key={documentKey} workspaceId={workspaceId} path={path} theme={theme} styles={styles} standalone /> : null;
+  const fileActionState = useFileActions(workspaceId, path, layout.platform);
+  const download = workspaceId && kindForPath(path) && fileActionState.capability?.actions.download
+    ? <DownloadOriginal key={documentKey} workspaceId={workspaceId} path={path} theme={theme} styles={styles} standalone /> : null;
 
   let body: ReactNode;
   if (!workspaceId || !path) {
@@ -104,7 +107,7 @@ export function DocumentScreen({ host, theme, layout, params, openDocument: open
   } else {
     body = (
       <DocumentBody key={documentKey} document={opened.data} workspaceId={workspaceId} path={path} password={password} compact={layout.compact}
-        reviewScope={reviewScope(host?.id, workspaceId)} stepper={stepper} theme={theme} styles={styles} />
+        reviewScope={reviewScope(host?.id, workspaceId)} stepper={stepper} theme={theme} styles={styles} platform={layout.platform} downloadAllowed={fileActionState.capability?.actions.download ?? false} />
     );
   }
   return (
@@ -170,7 +173,7 @@ function ViewerContent({
   }
 }
 
-function DocumentBody({ reviewScope: scope, stepper, ...props }: Omit<Parameters<typeof ViewerContent>[0], "zoom" | "onZoomChange" | "remembered"> & { reviewScope: string; stepper: ReactNode }) {
+function DocumentBody({ reviewScope: scope, stepper, platform, downloadAllowed, ...props }: Omit<Parameters<typeof ViewerContent>[0], "zoom" | "onZoomChange" | "remembered"> & { reviewScope: string; stepper: ReactNode; platform: "ios" | "android" | "web"; downloadAllowed: boolean }) {
   const saved = useViewerPosition(props.workspaceId, props.path);
   const remembered = { initialPosition: saved.initial, onPositionChange: saved.save };
   const defaultMode: ZoomMode = props.document.kind === "image-raster" || props.document.kind === "image-decoded" ? "fit-page" : props.document.kind === "xlsx" || props.document.kind === "csv" || props.document.kind === "jsonl" || props.document.kind === "parquet" ? "manual" : "fit-width";
@@ -238,7 +241,8 @@ function DocumentBody({ reviewScope: scope, stepper, ...props }: Omit<Parameters
       label={labels ? `Review (${draft.notes.length})` : String(draft.notes.length)}
       accessibilityLabel={`Review notes (${draft.notes.length})`} onPress={() => openHostScreen(reviewScreen(props.workspaceId))} /> : null}
     {marks.ready ? <MarkReviewed marks={marks} status={review} revision={props.document.revision} labeled={labels} theme={props.theme} styles={props.styles} /> : null}
-    <DownloadOriginal workspaceId={props.workspaceId} path={props.path} theme={props.theme} styles={props.styles} labeled={labels} />
+    {downloadAllowed ? <DownloadOriginal workspaceId={props.workspaceId} path={props.path} theme={props.theme} styles={props.styles} labeled={labels} /> : null}
+    <FileActions workspaceId={props.workspaceId} path={props.path} platform={platform} theme={props.theme} styles={props.styles} labeled={labels} />
   </>;
   return <FindScope enabled={searchable} onFind={() => { if (searchable) setFinding(true); }}
     onZoomIn={() => { if (zoomable) setZoom((current) => stepZoom(current, 1, zoomSteps)); }}

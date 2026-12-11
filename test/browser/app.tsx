@@ -36,7 +36,15 @@ const sent: unknown[] = [];
   const index = agents.findIndex((each) => each.id === id);
   agents[index] = { ...agents[index], status };
 };
-(globalThis as any).__fakePaseo = { agents: {
+const localActions = new URLSearchParams(location.search).has("localActions");
+(globalThis as any).__fakePaseo = { hosts: localActions ? {
+  list: async () => {
+    const directory = { self: { serverId: "local-daemon", label: "Local" }, hosts: [] };
+    (window as any).__hostsDirectory = directory;
+    return directory;
+  },
+  client: async () => ({ workspaces: { list: async () => ({ entries: [{ id: "workspace" }], pageInfo: { hasMore: false } }) }, dispose: async () => {} }),
+} : undefined, agents: {
   // Logged with the RPC calls, so a check can wait for a list that started after a status change.
   list: () => recordCall("agents.list", {}, async () => ({ entries: agents.map((each) => ({ agent: each })) })),
   ref: (id: string) => ({
@@ -46,6 +54,10 @@ const sent: unknown[] = [];
 } };
 // ?compact renders the phone layout at phone width, for toolbar fit checks.
 const compact = new URLSearchParams(location.search).has("compact");
+if (new URLSearchParams(location.search).has("electron")) {
+  const browserAgent = navigator.userAgent;
+  Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => `${browserAgent} Electron/40.0.0` });
+}
 const frameWidth = compact ? 390 : Number(new URLSearchParams(location.search).get("width") ?? 950);
 // ?settingsFail makes openSettings throw, as a host does when it cannot open the screen.
 const settingsFail = new URLSearchParams(location.search).has("settingsFail");
@@ -113,7 +125,7 @@ function App() {
     setHostClient({ openScreen } as any);
     return () => setHostClient(null);
   }, []);
-  const props = { host: {} as any, theme: theme as any, layout: { compact } as any, navigation: { openAgent: ({ agentId }: { agentId: string }) => { (window as any).__openedAgent = agentId; } } as any };
+  const props = { host: {} as any, theme: theme as any, layout: { compact, platform: "web" } as any, navigation: { openAgent: ({ agentId }: { agentId: string }) => { (window as any).__openedAgent = agentId; } } as any };
   return <QueryClientProvider client={query}>
     <nav style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>{["statement.pdf", "invoices.xlsx", "contract.docx", "deck.pptx", "tone.wav", "clip.mp4", "audible.webm", "animated.webp", "broken.pdf", "many.csv", "long.pdf", "report.pdf", "forecast.xlsx", "evals.jsonl", ".env"].map((file) => <button key={file} onClick={() => { setPath(file); setSiblings(undefined); setOpened(true); setBrowsing(false); setScreen("document"); }}>{file}</button>)}
       <button onClick={() => { setBrowsing(true); setScreen("document"); }}>Documents</button>

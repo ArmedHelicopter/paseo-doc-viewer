@@ -14,6 +14,8 @@ import type { DocumentOpener } from "./open-target";
 import type { ThumbnailLoader, ThumbnailState } from "./thumbnails";
 import { makeStyles, StatusPill, ToolbarButton, type Styles } from "./ui";
 import { useKindPalette } from "./use-kind-colors";
+import { FileActions } from "./file-actions";
+import { DownloadOriginal } from "./download-original";
 
 type CardClient = Pick<PluginClientContext, "openSettings" | "rpc"> & { openDocument: DocumentOpener; showDocuments(workspaceId: string): void };
 type Theme = PluginTimelineItemProps["theme"];
@@ -54,6 +56,9 @@ export function createTurnDocsCard(client: CardClient) {
         styles={styles}
         theme={theme}
         onOpen={() => client.openDocument(documentScreen(data.workspaceId, file.path, siblings), layout)}
+        workspaceId={data.workspaceId}
+        platform={layout.platform}
+        actionIndex={index}
       />
     );
     let offset = data.files.length;
@@ -231,8 +236,9 @@ function GroupRow({ group, open, size, styles, theme, onToggle }: {
   );
 }
 
-function FileRow({ file, within, thumbnail, pill, palette, size, styles, theme, onOpen }: {
+function FileRow({ file, within, thumbnail, pill, palette, size, styles, theme, onOpen, workspaceId, platform, actionIndex }: {
   file: TurnDocsFile; within: string; thumbnail: ThumbnailState | undefined; pill: TurnFilePill; palette: KindPalette; size: number; styles: Styles; theme: Theme; onOpen(): void;
+  workspaceId: string; platform: "ios" | "android" | "web"; actionIndex: number;
 }) {
   const folder = within ? parentDir(file.path.slice(within.length + 1)) : parentDir(file.path);
   const { status, spoken } = TURN_FILE_PILL[pill];
@@ -261,6 +267,8 @@ function FileRow({ file, within, thumbnail, pill, palette, size, styles, theme, 
         accessibilityLabel={`Open ${file.path}, ${KIND_LABEL[file.kind]}, ${spoken}`}
         onPress={onOpen}
       />
+      <FileActions workspaceId={workspaceId} path={file.path} platform={platform} theme={theme} styles={styles} accessibilityLabel={`More file actions ${actionIndex + 1}`}
+        download={<DownloadOriginal workspaceId={workspaceId} path={file.path} theme={theme} styles={styles} labeled={false} />} />
     </View>
   );
 }

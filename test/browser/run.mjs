@@ -876,6 +876,13 @@ try {
   const settingsLinkName = "Settings: show changed documents after each turn";
   await page.getByRole("button", { name: "Turn card", exact: true }).click();
   await expect(page.getByRole("button", { name: settingsLinkName, exact: true })).toContainText("Settings");
+  // Remote cards expose path actions and download, but never host file operations.
+  await page.getByRole("button", { name: "More file actions 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Copy file path", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy containing folder path", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download original", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy file", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show in file manager", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: settingsLinkName, exact: true }).click();
   expect(await page.evaluate(() => window.__openedSettings)).toEqual(["viewer"]);
   await page.screenshot({ path: `${directory}/turn-card.png` });
@@ -894,6 +901,16 @@ try {
   await phoneLink.click();
   expect(await page.evaluate(() => window.__openedSettings)).toEqual(["viewer"]);
   await page.screenshot({ path: `${directory}/turn-card-phone.png` });
+  // Electron plus a workspace on the directly connected daemon enables host operations.
+  await page.goto(`http://127.0.0.1:${port}/?compact&localActions&electron`);
+  await page.getByRole("button", { name: "Turn card", exact: true }).click();
+  await page.getByRole("button", { name: "More file actions 1", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Copy file", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open with default application", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show in file manager", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download original", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/^Runs on .+$/)).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector("main").scrollWidth)).toBe(390);
   await page.goto(`http://127.0.0.1:${port}/?compact&settingsFail`);
   await page.getByRole("button", { name: "Turn card", exact: true }).click();
   await expect(page.getByText("Turn these cards off in Settings, Document viewer.", { exact: true })).toHaveCount(0);

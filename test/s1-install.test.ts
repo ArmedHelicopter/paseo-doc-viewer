@@ -9,6 +9,7 @@ import * as pluginServer from "@getpaseo/plugin/server";
 import * as zod from "zod";
 import { MAX_RESPONSE_BYTES } from "../shared/limits";
 import { DOCUMENT_RPCS } from "../shared/rpc";
+import { fileActionRpc, fileActionsRpc } from "../shared/file-actions-rpc";
 import { PLUGIN_ROOT, decodePng, responseBytes, workspaceWithFixtures } from "./helpers";
 import { compileLikePaseo, evaluateBundle } from "./paseo-compile";
 import { compileWithPaseo, PASEO_SOURCE, PASEO_SOURCE_MISSING } from "./paseo-real";
@@ -126,7 +127,7 @@ describe("S1: plugin installs on Paseo 0.13", () => {
 
     const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
     contribute({ registerSettings: () => ({ read: async () => ({ status: "ready", revision: "", values: { turnCards: true } }), subscribe: () => () => {} }), on: () => () => {}, handle: (contract: { name: string }, handler: never) => handlers.set(contract.name, handler) } as never);
-    expect([...handlers.keys()].sort()).toEqual(DOCUMENT_RPCS.map((rpc) => rpc.name).sort());
+    expect([...handlers.keys()].sort()).toEqual([...DOCUMENT_RPCS, fileActionRpc, fileActionsRpc].map((rpc) => rpc.name).sort());
 
     const root = workspaceWithFixtures("statement.pdf");
     const paseo = {

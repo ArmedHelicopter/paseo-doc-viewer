@@ -8,6 +8,8 @@ import type { TurnDocsHost } from "./server/turn-docs";
 import { searchDocument, listRecent, openDocument, readBlocks, readMediaChunk, readPageText, readRows, readCell, renderPage, renderThumbnail, scanIssues, renderReviewPage } from "./server/documents";
 import { searchGenerations } from "./server/search";
 import { workspacePath, workspaceRoot } from "./server/paths";
+import { fileAction, fileActions } from "./server/file-actions";
+import { fileActionRpc, fileActionsRpc } from "./shared/file-actions-rpc";
 import { forgetScan, hasDocuments, scannedDocuments } from "./server/recent";
 import { createTurnDocs } from "./server/turn-docs";
 import { viewerSettings } from "./shared/settings";
@@ -69,6 +71,8 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(docsVisitRpc, async ({ workspaceId }, { paseo }) => ({ since: await visitStore.visit(await workspaceRoot(paseo, workspaceId)) }));
   server.handle(docsAnyRpc, async ({ workspaceId }, { paseo }) => ({ found: await hasDocuments(await workspaceRoot(paseo, workspaceId)) }));
+  server.handle(fileActionsRpc, async (input, { paseo }) => fileActions(paseo, input));
+  server.handle(fileActionRpc, async (input, { paseo }) => fileAction(paseo, input));
   server.handle(fileInfoRpc, async ({ workspaceId, path }, { paseo }) =>
     fileInfo(await workspaceRoot(paseo, workspaceId), path),
   );

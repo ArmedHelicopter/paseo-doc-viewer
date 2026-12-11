@@ -10,6 +10,7 @@ import { searchGenerations } from "../../server/search";
 import { readFileSync } from "node:fs";
 import { DOCUMENT_RPCS } from "../../shared/rpc";
 import { viewerSettingsRpc } from "../../shared/settings";
+import { fileActionRpc, fileActionsRpc } from "../../shared/file-actions-rpc";
 const generated = process.env.VIEWER_BROWSER_DIR!;
 const root = mkdtempSync(join(tmpdir(), "viewer-browser-files-"));
 for (const file of ["statement.pdf", "invoices.xlsx", "contract.docx", "deck.pptx", "clip.mp4", "audible.webm", "animated.webp"]) copyFileSync(join(process.cwd(), "test/fixtures", file), join(root, file));
@@ -68,7 +69,7 @@ handlers.set(viewerSettingsRpc.write.name, async ({ revision, values }) => {
   settingsValues = values;
   return { status: "saved", revision: String(++settingsRevision), values };
 });
-const contracts = [...DOCUMENT_RPCS, viewerSettingsRpc.read, viewerSettingsRpc.write];
+const contracts = [...DOCUMENT_RPCS, viewerSettingsRpc.read, viewerSettingsRpc.write, fileActionsRpc, fileActionRpc];
 const paseo = { workspaces: { list: async () => ({ entries: [{ id: "workspace", workspaceDirectory: root }], pageInfo: { hasMore: false } }) } };
 const turnFile = (files: readonly (readonly string[])[]) =>
   files.map(([path, kind, status]) => { const info = statSync(join(root, path!)); return { path, kind, status, size: info.size, revision: revisionOf(info) }; });
